@@ -77,7 +77,7 @@ TaskResumer simple_coroutine(std::string name)
 
 TEST_CASE("simple coroutine")
 {
-    TaskResumer tsk = simple_coroutine("Coro#1");
+    TaskResumer tsk = simple_coroutine("Coro#1");  // frame coroutine is allocated with promise (promise -> coroutine_handle -> TaskResumer)
 
     std::cout << "Coroutine Coro#1 created\n";
 
