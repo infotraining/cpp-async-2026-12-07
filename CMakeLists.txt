@@ -37,6 +37,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/dependencies/dependencies.cmake")
 
 enable_testing()
 
+add_subdirectory(async-lab)
 add_subdirectory(coroutines-basics)
 add_subdirectory(coroutines-capy)
 add_subdirectory(senders-receivers)

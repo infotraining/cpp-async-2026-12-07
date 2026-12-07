@@ -15,5 +15,4 @@ TEST_CASE("simple coroutine")
 	// TODO
 
 	REQUIRE(true);
-
 }
