@@ -1,10 +1,12 @@
 #pragma once
 
-#include <mutex>
-#include <queue>
 #include <condition_variable>
-#include <optional>
 #include <expected>
+#include <mutex>
+#include <optional>
+#include <queue>
+#include <syncstream>
+#include <iostream>
 
 namespace AsyncLab
 {
@@ -27,7 +29,6 @@ namespace AsyncLab
 
         ConcurrentQueue(const ConcurrentQueue&) = delete;
         ConcurrentQueue& operator=(const ConcurrentQueue&) = delete;
-
 
         void push(const T& value)
         {
@@ -104,4 +105,9 @@ namespace AsyncLab
             return std::unexpected(ConqueueStatus::Busy);
         }
     };
+
+    inline std::osyncstream synced_cout()
+    {
+        return std::osyncstream(std::cout);
+    }
 } // namespace AsyncLab

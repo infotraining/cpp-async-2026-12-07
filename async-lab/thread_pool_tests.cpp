@@ -1,4 +1,5 @@
 ﻿#include "concurrent_queue.hpp"
+#include "thread_pool.hpp"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -23,10 +24,7 @@ using namespace AsyncLab;
 
 using namespace std::literals;
 
-std::osyncstream synced_cout()
-{
-    return std::osyncstream(std::cout);
-}
+
 
 void save_to_file(const std::string& filename)
 {
@@ -52,61 +50,6 @@ int calculate_square(int x)
 
     return x * x;
 }
-
-class ThreadPool
-{
-    using Task = std::move_only_function<void()>;
-
-    ConcurrentQueue<Task> tasks_;
-    std::vector<std::thread> threads_;
-
-public:
-    explicit ThreadPool(size_t no_of_threads = std::max(1u, std::thread::hardware_concurrency()))
-    {
-        for (size_t i = 0; i < no_of_threads; ++i)
-        {
-            threads_.emplace_back([this] { run(); });
-        }
-    }
-
-    ThreadPool(const ThreadPool&) = delete;
-    ThreadPool& operator=(const ThreadPool&) = delete;
-
-    ~ThreadPool()
-    {
-        tasks_.close();
-
-        for (auto& thd : threads_)
-            thd.join();
-    }
-
-    template <typename TFunc, typename... TArgs>
-    auto submit(TFunc&& func, TArgs&&... args) -> std::future<std::invoke_result_t<TFunc, TArgs...>>
-    {
-        using TResult = std::invoke_result_t<TFunc, TArgs...>;
-
-        std::packaged_task<TResult(TArgs...)> pt(std::forward<TFunc>(func));
-        std::future<TResult> f_result = pt.get_future();
-
-        tasks_.push([pt = std::move(pt), ...args = std::forward<TArgs>(args)]() mutable { pt(args...); });
-
-        return f_result;
-    }
-
-private:
-    void run()
-    {
-        while (true)
-        {
-            auto task = tasks_.pop();
-
-            if (!task)
-                return;
-
-            (*task)();
-        }
-    }
-};
 
 TEST_CASE("ThreadPool")
 {
@@ -164,4 +107,46 @@ TEST_CASE("std::future")
 
     std::jthread(std::move(pt_calc), 13).detach(); // asynchronous call of calculate_square(13)
     REQUIRE(fpt.get() == 169);
+}
+
+void long_running_work(std::stop_token stop_tkn, int n)
+{
+    synced_cout() << "Work started in thread#" << std::this_thread::get_id() << "\n";
+
+    for(int i = 0; i < n; ++i)
+    {
+        if (i % 100 == 0 && stop_tkn.stop_requested())
+        {
+            synced_cout() << "Stop requested. Thread#" << std::this_thread::get_id() << " cancelled\n";
+            return;
+        }
+        
+        std::this_thread::sleep_for(1ms);
+    }
+
+    synced_cout() << "work done...\n";
+}
+
+TEST_CASE("Cooperative cancellation")
+{
+    synced_cout() << "Main thread#" << std::this_thread::get_id() << "\n";
+
+    {
+        std::stop_source stop_src;
+
+        std::stop_token tkn = stop_src.get_token();
+
+        std::stop_callback callback(tkn, []
+        {
+            synced_cout() << "Stop callback executed by thread: "
+                          << std::this_thread::get_id() << '\n';
+        });
+        
+        std::jthread thd_1{long_running_work, stop_src.get_token(), 1'000};
+        std::jthread thd_2{long_running_work, 2'000}; // internal stop_source
+
+        std::this_thread::sleep_for(2s);
+
+        stop_src.request_stop(); // request for cancellations
+    }
 }
