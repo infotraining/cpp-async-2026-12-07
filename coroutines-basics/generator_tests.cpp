@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <coroutine>
+#include <generator>
 #include <iostream>
 #include <list>
 #include <map>
@@ -9,7 +10,7 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include <generator>
+#include "composite_with_iterator.hpp"
 
 template <typename T>
 class Generator
@@ -107,8 +108,6 @@ public:
         {
             return handle_ == other.handle_;
         }
-
-        
     };
 
     Iterator begin()
@@ -166,13 +165,112 @@ TEST_CASE("Generator basics")
     }
 }
 
+template <std::ranges::range TRng1, std::ranges::range TRng2>
+auto zip(const TRng1& rng1, const TRng2& rng2) -> std::generator<
+    std::pair<std::ranges::range_value_t<TRng1>, std::ranges::range_value_t<TRng2>>>
+{
+    std::cout << "Starting zip....\n";
+
+    auto it1 = rng1.begin();
+    auto it2 = rng2.begin();
+    for (; it1 != rng1.end() && it2 != rng2.end(); ++it1, ++it2)
+    {
+        co_yield {*it1, *it2};
+    }
+
+    co_return;
+}
+
 TEST_CASE("zip")
 {
     std::vector<std::string> words = {"one", "two", "three"};
-    std::vector numbers = {1, 2, 3};
+    std::list numbers = {1, 2, 3};
 
     for (auto [v1, v2] : zip(words, numbers))
     {
         std::cout << "v1: " << v1 << " v2: " << v2 << "\n";
+    }
+}
+
+struct Array
+{
+    int data[10];
+
+    template <typename Self = const Array&>
+    decltype(auto) operator[](this Array& self, size_t index)
+    {
+        return self.data[index];
+    }
+};
+
+struct X
+{
+    // void foo() &
+    // {
+    //     std::cout << "foo()&\n";
+    // }
+
+    // void foo() &&
+    // {
+    //     std::cout << "foo()&&\n";
+    // }
+
+    // void foo() const &
+    // {
+    //     std::cout << "foo()const &\n";
+    // }
+
+    template <typename Self>
+    void foo(this Self&& self)
+    {
+    }
+};
+
+TEST_CASE("X")
+{
+    X x;
+    const X cx;
+
+    x.foo();
+    cx.foo();
+    X{}.foo();
+}
+
+
+TEST_CASE("Composite with generator")
+{
+    std::cout << "Testing Composite with Iterator\n";
+
+    // Create a tree structure for composite with iterator
+    auto root = std::make_shared<CompositeWithIterator::Composite>("root");
+    root->add(std::make_shared<Leaf>("Leaf A"));
+    root->add(std::make_shared<Leaf>("Leaf B"));
+
+    auto comp = std::make_shared<CompositeWithIterator::Composite>("Composite X");
+    comp->add(std::make_shared<Leaf>("Leaf XA"));
+    comp->add(std::make_shared<Leaf>("Leaf XB"));
+    root->add(comp);
+
+    root->add(std::make_shared<Leaf>("Leaf C"));
+    root->add(std::make_shared<Leaf>("Leaf D"));
+
+    std::cout << "\nIterating over children using range-based for loop (non-recursive):\n";
+    // Iterate over the children using range-based for loop
+    for (const auto& child : *root)
+    {
+        std::cout << "Leaf: " << child.name() << std::endl;
+    }
+
+    std::cout << "\nIterating over the tree using the iterator (non-recursive):\n";
+    // Iterate over the tree using the iterator
+    for (auto it = root->begin(); it != root->end(); ++it)
+    {
+        std::cout << "Leaf: " << it->name() << std::endl;
+    }
+
+    std::cout << "\nIterating over the tree recursively using children_recursive():\n";
+    for (auto& child : root->children_recursive())
+    {
+        std::cout << "Leaf: " << child.name() << std::endl;
     }
 }
