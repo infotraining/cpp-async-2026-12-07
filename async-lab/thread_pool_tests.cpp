@@ -24,8 +24,6 @@ using namespace AsyncLab;
 
 using namespace std::literals;
 
-
-
 void save_to_file(const std::string& filename)
 {
     synced_cout() << "Saving to file: " << filename
