@@ -291,3 +291,86 @@ TEST_CASE("Context change with co_await")
 
     std::this_thread::sleep_for(3s); // give some time for the coroutine to run on different threads
 }
+
+///////////////////////////////////////////////////////////////////////////
+
+class Timer
+{
+public:
+    struct Awaiter
+    {
+        Timer& timer_;
+        std::coroutine_handle<> awaiting_coroutine_{};
+        Awaiter* next_ = nullptr;
+
+        bool await_ready() { return false; }
+
+        void await_suspend(std::coroutine_handle<> awaiting_coroutine)
+        {
+            awaiting_coroutine_ = awaiting_coroutine;
+            next_ = std::exchange(timer_.head_, this);
+        }
+
+        void await_resume() { }
+    };
+
+    auto operator co_await()
+    {
+        return Awaiter{*this};
+    }
+
+    void tick()
+    {
+        auto current = std::exchange(head_, nullptr);
+
+        while(current)
+        {
+            auto next = current->next_;
+            current->awaiting_coroutine_.resume();
+            current = next;
+        }
+    }
+    Awaiter* head_ = nullptr;
+};
+
+struct Sprite
+{
+    std::string name;
+    int x;
+    int y;
+};
+
+FireAndForget sprite_patrol(Timer& timer, Sprite& s, int x_delta = 1, int y_delta = 1)
+{
+    for(int i = 0; i < 10; ++i)
+    {
+        co_await timer;
+        
+        std::cout << s.name << " at (" << s.x << ", " << s.y << ")\n";
+        s.x += x_delta;
+        s.y += y_delta;
+    }
+}
+
+TEST_CASE("Sprite patrol")
+{
+    Timer timer;
+    
+    Sprite s1{"Sprite1", 0, 0};
+    Sprite s2{"Sprite2", 0, 0};
+    Sprite s3{"Sprite3", 0, 0};
+    Sprite s4{"Sprite4", 0, 0};
+
+    sprite_patrol(timer, s1);
+    sprite_patrol(timer, s2, 2, 2);
+    sprite_patrol(timer, s3, -1, 1);
+    sprite_patrol(timer, s4, 1, -1);
+
+    for(int i = 0; i < 10; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        std::cout << "Tick from main thread\n";
+        timer.tick();
+    }
+}
+
