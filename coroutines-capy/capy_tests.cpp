@@ -12,6 +12,8 @@
 #include <syncstream>
 #include <thread>
 #include <vector>
+#include <boost/capy/io/any_stream.hpp>
+#include <boost/capy/test/stream.hpp>
 
 namespace capy = boost::capy;
 using namespace std::literals;
@@ -339,4 +341,39 @@ TEST_CASE("when_any")
     capy::run_async(ex, on_complete, on_error)(find_prime());
 
     thd_pool.join();
+}
+
+capy::task<> echo_session(capy::any_stream& stream)
+{
+    char buffer[1024];
+
+    for (;;)
+    {
+        // ec: std::error_code, n: std::size_t
+        auto [ec, n] = co_await stream.read_some(capy::make_buffer(buffer));
+
+        // wec: std::error_code, wn: std::size_t
+        auto [wec, wn] = co_await capy::write(stream, capy::const_buffer(buffer, n));
+
+        if (ec)
+            co_return;
+
+        if (wec)
+            co_return;
+    }
+}
+
+TEST_CASE("capy - echo session")
+{
+    auto [a, b] = capy::test::make_stream_pair();
+    b.provide("Hello, ");
+    b.provide("World!\n");
+    b.close();
+
+    // Using pointer construction (&a) for reference semantics - the
+    // wrapper does not take ownership, so a must outlive stream.
+    capy::any_stream stream{&a}; // any_stream
+    capy::test::run_blocking()(echo_session(stream));
+
+    std::cout << "Echo output: " << b.data() << "\n";
 }
