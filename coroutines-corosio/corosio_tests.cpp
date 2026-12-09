@@ -125,3 +125,57 @@ TEST_CASE("Server")
     ioc.run();
     thd_pool.join();
 }
+
+capy::task<> do_client(corosio::io_context& ioc, int port, std::string message)
+{
+    corosio::tcp_socket socket(ioc);
+    corosio::endpoint ep(corosio::ipv4_address::loopback(), port);
+
+    auto [ec] = co_await socket.connect(ep);
+    if (ec)
+    {
+        std::cout << "Error connecting to server: " << ec.message() << "\n";
+        throw std::runtime_error("Failed to connect to server");
+    }
+
+    std::cout << "Connected to server on port " << port << "\n";
+
+    std::cout << "Sending message to server: " << message << "\n";
+
+    auto [wec, wn] = co_await capy::write(socket, capy::const_buffer{message.data(), message.size()});
+
+    if (wec)
+    {
+        std::cerr << "Failed to send message to server" << wec.message() << "\n";
+        throw std::runtime_error("Failed to send data to server");
+    }
+    else
+    {
+        std::cout << "Message sent  successfully (" << wn << " bytes)\n";
+    }
+}
+
+TEST_CASE("Client")
+{
+    corosio::io_context ioc;
+
+    auto on_complete = [] { std::cout << "Client completed without errors!\n"; };
+    auto on_error = [](std::exception_ptr eptr) {
+        try
+        {
+            if (eptr)
+                std::rethrow_exception(eptr);
+        }
+        catch (const std::runtime_error& e)
+        {
+            std::cout << e.what() << "\n";
+        }
+        catch(...)
+        {
+            std::cout << "Another error!!!\n";
+        }
+    };
+
+    capy::run_async(ioc.get_executor(), on_complete, on_error)(do_client(ioc, 12346, "Hello from client..."));
+    ioc.run();
+}
