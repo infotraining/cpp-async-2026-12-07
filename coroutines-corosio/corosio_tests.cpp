@@ -15,6 +15,7 @@
 #include <syncstream>
 #include <thread>
 #include <vector>
+#include <functional>
 
 namespace capy = boost::capy;
 namespace corosio = boost::corosio;
@@ -76,7 +77,8 @@ capy::task<> do_session(corosio::tcp_socket peer, capy::thread_pool& pool)
 
     std::cout << "Computed hash: " << to_hex(hash) << "\n";
     std::cout << "Sending hash back to client...\n";
-    auto [write_ec, write_n] = co_await peer.write_some(capy::const_buffer(&hash, sizeof(hash)));
+    std::string hash_str = to_hex(hash);
+    auto [write_ec, write_n] = co_await peer.write_some(capy::const_buffer(hash_str.data(), hash_str.size()));
     if (write_ec)
     {
         std::cout << "Error sending hash to client: " << write_ec.message() << "\n";
@@ -126,7 +128,7 @@ TEST_CASE("Server")
     thd_pool.join();
 }
 
-capy::task<> do_client(corosio::io_context& ioc, int port, std::string message)
+capy::task<int> do_client(corosio::io_context& ioc, int port, std::string message)
 {
     corosio::tcp_socket socket(ioc);
     corosio::endpoint ep(corosio::ipv4_address::loopback(), port);
@@ -153,13 +155,28 @@ capy::task<> do_client(corosio::io_context& ioc, int port, std::string message)
     {
         std::cout << "Message sent  successfully (" << wn << " bytes)\n";
     }
+
+    char buffer[4096];
+
+    auto [rec, rn] = co_await socket.read_some(capy::mutable_buffer(buffer, sizeof(buffer)));
+
+    if (rec)
+    {
+        socket.close();
+        throw std::runtime_error("Failed to read data from server");
+    }
+
+    std::cout << "Received " << std::string_view(buffer, rn) << " from server\n";
+    socket.close();
+
+    co_return 0;
 }
 
 TEST_CASE("Client")
 {
     corosio::io_context ioc;
 
-    auto on_complete = [] { std::cout << "Client completed without errors!\n"; };
+    auto on_complete = [](int value) { std::cout << "Client completed without errors!\n"; };
     auto on_error = [](std::exception_ptr eptr) {
         try
         {
@@ -177,5 +194,37 @@ TEST_CASE("Client")
     };
 
     capy::run_async(ioc.get_executor(), on_complete, on_error)(do_client(ioc, 12346, "Hello from client..."));
+    ioc.run();
+}
+
+auto wrap(auto inner) -> capy::task<capy::results<decltype(inner.await_resume())>>
+{
+    co_return capy::results<decltype(inner.await_resume())>{
+        std::error_code(), co_await std::move(inner)};
+};
+
+TEST_CASE("Hash.Client.Batch")
+{
+    corosio::io_context ioc;
+
+    std::vector<std::string> messages = {
+        "Hello, server!\n",
+        "Another message to server\n",
+        "Yet another message to server\n",
+        "Final message to server\n"};
+
+    auto batch = [](corosio::io_context& ioc, std::vector<std::string>& messages) -> capy::task<void> {
+        std::vector<capy::task<capy::results<int>>> tasks;
+
+        for (const auto& message : messages)
+        {
+            tasks.push_back(wrap(do_client(ioc, 12346, message)));
+        }
+
+        auto [ec, results] = co_await capy::when_all(std::move(tasks));
+    };
+
+    capy::run_async(ioc.get_executor())(batch(ioc, messages));
+
     ioc.run();
 }
