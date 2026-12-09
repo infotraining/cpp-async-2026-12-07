@@ -28,6 +28,6 @@ TEST_CASE("Task basic test")
     Task<int> tsk = nested_coroutine(3);
 
     int result = sync_wait(std::move(tsk));
-    
+
     std::cout << "Result of nested_coroutine(3): " << result << "\n";
 }

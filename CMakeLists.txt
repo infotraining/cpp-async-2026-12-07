@@ -41,4 +41,5 @@ add_subdirectory(async-lab)
 add_subdirectory(coroutines-basics)
 add_subdirectory(coroutines-capy)
 add_subdirectory(senders-receivers)
+add_subdirectory(async-libuv)
 

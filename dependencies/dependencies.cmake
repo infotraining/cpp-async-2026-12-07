@@ -82,12 +82,15 @@ FetchContent_Declare(corosio
         GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(corosio)
 
-# later add: target_link_libraries(${TARGET_MAIN_TESTS} PRIVATE Boost::corosio)
+##########################################################################
+set(LIBUV_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LIBUV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LIBUV_BUILD_BENCH OFF CACHE BOOL "" FORCE)
 
-# # if unix and not apple, then add liburing
-# if(UNIX AND NOT APPLE)
-#   # liburing
-#   find_package(PkgConfig)
-#   pkg_check_modules(liburing REQUIRED IMPORTED_TARGET GLOBAL liburing>=2.0)
-#   # later add: target_link_libraries(${TARGET_MAIN_TESTS} PRIVATE PkgConfig::liburing)
-# endif()
+FetchContent_Declare(
+    libuv
+    GIT_REPOSITORY https://github.com/libuv/libuv.git
+    GIT_TAG v1.51.0
+)
+
+FetchContent_MakeAvailable(libuv)

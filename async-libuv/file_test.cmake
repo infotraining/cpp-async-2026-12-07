@@ -1,0 +1,21 @@
+if(CASE STREQUAL "two_files")
+    execute_process(COMMAND "${PROGRAM}" "${SAMPLE}" "${SAMPLE}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(NOT result STREQUAL "0")
+        message(FATAL_ERROR "Reading two files failed: ${error}")
+    endif()
+    string(REGEX MATCHALL "Hello from libuv" matches "${output}")
+    list(LENGTH matches match_count)
+    if(NOT match_count EQUAL 2)
+        message(FATAL_ERROR "Expected both files in output: ${output}")
+    endif()
+elseif(CASE STREQUAL "missing_file")
+    execute_process(COMMAND "${PROGRAM}" "${SAMPLE}/missing" "${SAMPLE}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(result STREQUAL "0" OR NOT error MATCHES "uv_fs_open"
+            OR NOT output MATCHES "Hello from libuv")
+        message(FATAL_ERROR "Expected an open error and the other file's contents: ${error} ${output}")
+    endif()
+else()
+    message(FATAL_ERROR "Unknown test case: ${CASE}")
+endif()
