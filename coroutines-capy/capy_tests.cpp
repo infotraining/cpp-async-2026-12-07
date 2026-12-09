@@ -9,11 +9,17 @@
 #include <random>
 #include <set>
 #include <string>
+#include <syncstream>
 #include <thread>
 #include <vector>
 
 namespace capy = boost::capy;
 using namespace std::literals;
+
+inline std::osyncstream synced_cout()
+{
+    return std::osyncstream(std::cout);
+}
 
 capy::task<int> simple_task(int arg)
 {
@@ -125,6 +131,212 @@ TEST_CASE("Cancel task")
         std::this_thread::sleep_for(1s);
         stop_source.request_stop();
     }).detach();
+
+    thd_pool.join();
+}
+
+capy::task<capy::results<int>> calculate_1()
+{
+    co_return capy::results{std::error_code{}, 1};
+}
+
+capy::task<capy::results<int>> calculate_2()
+{
+    std::error_code ec;
+    int result = 0;
+    try
+    {
+        result = co_await simple_task(3);
+    }
+    catch (const std::invalid_argument& e)
+    {
+        ec = make_error_code(std::errc::invalid_argument);
+    }
+
+    co_return capy::results{ec, result};
+}
+
+capy::task<int> do_calculations()
+{
+    auto [ec, r1, r2] = co_await capy::when_all(calculate_1(), calculate_2());
+
+    if (ec)
+        throw std::system_error(ec);
+
+    co_return r1 + r2;
+}
+
+TEST_CASE("when_all")
+{
+    capy::thread_pool thd_pool(6);
+    capy::Executor auto ex = thd_pool.get_executor();
+
+    auto on_complete = [](int value) {
+        std::cout << "Value: " << value << "\n";
+    };
+
+    auto on_error = [](std::exception_ptr eptr) {
+        try
+        {
+            if (eptr)
+                std::rethrow_exception(eptr);
+        }
+        catch (const std::invalid_argument& e)
+        {
+            std::cout << e.what() << "\n";
+        }
+    };
+
+    capy::run_async(ex, on_complete, on_error)(do_calculations());
+
+    thd_pool.join();
+}
+
+capy::task<capy::results<int>> find_next_prime(int id, int start)
+{
+    synced_cout() << "Task " << id << " started searching for prime from " << start
+                  << " on thread#" << std::this_thread::get_id() << "\n";
+
+    std::stop_token stoken = co_await capy::this_coro::stop_token; // get the stop token from environment
+
+    int candidate = start;
+    while (true)
+    {
+        if (stoken.stop_requested())
+        {
+            synced_cout() << "Task " << id << " was requested to stop\n";
+            co_return capy::results<int>{std::make_error_code(std::errc::operation_canceled), 0};
+        }
+
+        bool is_prime = true;
+        for (int i = 2; i * i <= candidate; ++i)
+        {
+            if (candidate % i == 0)
+            {
+                is_prime = false;
+                break;
+            }
+        }
+
+        if (is_prime)
+        {
+            synced_cout() << "Task " << id << " found prime: " << candidate << "\n";
+            co_return capy::results<int>{std::error_code{}, candidate};
+        }
+
+        ++candidate;
+    }
+}
+
+template <typename... Ts>
+struct overload : Ts...
+{
+    using Ts::operator()...;
+};
+
+struct A
+{
+	void operator()(int) { foo(); }
+    void foo() { }
+};
+
+struct B
+{
+	void operator()(double) { bar(); }
+    void bar() { }
+};
+
+template <typename... Ts>
+struct match
+{
+    std::variant<Ts...>& v;
+
+    explicit match(std::variant<Ts...>& var)
+        : v(var)
+    { }
+
+    template <typename... Us>
+    auto with(Us&&... us)
+    {
+        return std::visit(overload{std::forward<Us>(us)...}, v);
+    }
+};
+
+struct Printer
+{
+    void operator()(int value) const { std::cout << "int: " << value << "\n"; }
+    void operator()(const std::string& value) const { std::cout << "string: " << value << "\n"; }
+    void operator()(double value) const { std::cout << "double: " << value << "\n"; }
+};
+
+TEST_CASE("overload + variant")
+{
+    std::variant<int, std::string, double> var = 42;
+    var = "Hello"s;
+    var = 3.14;
+
+    if (std::holds_alternative<int>(var))
+        std::cout << "int: " << std::get<int>(var) << "\n";
+    else if (std::holds_alternative<std::string>(var))
+        std::cout << "string: " << std::get<std::string>(var) << "\n";
+    // else if (std::holds_alternative<double>(var))
+    // 	std::cout << "double: " << std::get<double>(var) << "\n";
+
+    std::visit(Printer{}, var);
+
+    auto printer = overload{
+        [](int value) { std::cout << "int: " << value << "\n"; },
+        [](const std::string& value) { std::cout << "string: " << value << "\n"; },
+        [](double value) { std::cout << "double: " << value << "\n"; }
+	};
+
+    std::visit(printer, var);
+}
+
+capy::task<int> find_prime()
+{
+	auto results = co_await capy::when_any(find_next_prime(1, 100'000), find_next_prime(2, 200'000), find_next_prime(3, 300'000));
+
+	synced_cout() << "Task#" << results.index() << " is a winner!\n";
+
+	int prime{};
+
+	match(results).with(
+		[](std::error_code ec) {
+			std::cout << "Completed with error: " << ec.message() << "\n";
+            throw std::system_error(ec);
+		},
+		[&](int value) {
+			std::cout << "Found prime: " << value << "\n";
+			prime = value;
+		}
+	);
+	
+	co_return prime;
+}
+
+TEST_CASE("when_any")
+{
+    capy::thread_pool thd_pool(6);
+    capy::Executor auto ex = thd_pool.get_executor();
+
+    auto on_complete = [](int result) {
+        std::cout << "Value: " << result << "\n";
+    };
+
+    auto on_error = [](std::exception_ptr eptr) {
+        try
+        {
+            if (eptr)
+                std::rethrow_exception(eptr);
+        }
+        catch (const std::invalid_argument& e)
+        {
+            std::cout << e.what() << "\n";
+        }
+    };
+
+    capy::run_async(ex, on_complete, on_error)(find_prime());
 
     thd_pool.join();
 }
